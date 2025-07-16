@@ -86,6 +86,8 @@ SolutionOptions::SolutionOptions()
     resetAMSAverages_(true),
     transition_model_(false),
     gammaEqActive_(false),
+    apg_correction_(false),
+    apgCorrActive_(false),
     lengthScaleLimiter_(false),
     referenceVelocity_(6.6),
     roughnessHeight_(0.1),
@@ -262,6 +264,14 @@ SolutionOptions::load(const YAML::Node& y_node)
         transition_model_);
       if (transition_model_ == true)
         gammaEqActive_ = true;
+
+      // check the input file if APG correction is desired
+      get_if_present(
+        y_solution_options, "apg_correction", apg_correction_,
+        apg_correction_);
+      if (apg_correction_ == true)
+        apgCorrActive_ = true;
+
     }
     // initialize turbulence constants since some laminar models may need such
     // variables, e.g., kappa
@@ -663,6 +673,7 @@ SolutionOptions::initialize_turbulence_constants()
   turbModelConstantMap_[TM_cEps] = 0.845;
   turbModelConstantMap_[TM_betaStar] = 0.09;
   turbModelConstantMap_[TM_aOne] = 0.31;
+  turbModelConstantMap_[TM_sThres] = 0.0005;  // Set default as 5e-4 from Griffin et al. CTRSP 2024
   turbModelConstantMap_[TM_betaOne] = 0.075;
   turbModelConstantMap_[TM_betaTwo] = 0.0828;
   turbModelConstantMap_[TM_gammaOne] = 5.0 / 9.0;

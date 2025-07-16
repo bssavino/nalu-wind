@@ -167,6 +167,8 @@ public:
   bool resetAMSAverages_;
   bool transition_model_;
   bool gammaEqActive_;
+  bool apg_correction_;
+  bool apgCorrActive_;
   bool lengthScaleLimiter_;
   double referenceVelocity_;
   double roughnessHeight_;

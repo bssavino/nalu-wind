@@ -12,6 +12,7 @@
 #include "ngp_utils/NgpTypes.h"
 #include "ngp_utils/NgpFieldManager.h"
 #include "Realm.h"
+#include "SolutionOptions.h"
 #include "utils/StkHelpers.h"
 #include "stk_mesh/base/MetaData.hpp"
 #include "stk_mesh/base/NgpMesh.hpp"
@@ -32,11 +33,21 @@ TurbViscSSTAlg::TurbViscSSTAlg(
     sdr_(get_field_ordinal(realm.meta_data(), "specific_dissipation_rate")),
     minDistance_(
       get_field_ordinal(realm.meta_data(), "minimum_distance_to_wall")),
+    dwalldistdx_(
+      get_field_ordinal(realm.meta_data(), "dwalldistdx")),
+    dnDotVdx_(
+      get_field_ordinal(realm.meta_data(), "dnDotVdx")),
     dudx_(get_field_ordinal(
       realm.meta_data(), (useAverages) ? "average_dudx" : "dudx")),
+    velocity_(get_field_ordinal(realm.meta_data(), "velocity")),
+    gamma_(get_field_ordinal(realm.meta_data(), "gamma_transition")),
+    dpdx_(get_field_ordinal(realm.meta_data(), "dpdx")),
     tvisc_(tvisc->mesh_meta_data_ordinal()),
     aOne_(realm.get_turb_model_constant(TM_aOne)),
-    betaStar_(realm.get_turb_model_constant(TM_betaStar))
+    betaStar_(realm.get_turb_model_constant(TM_betaStar)),
+    sThres_(realm.get_turb_model_constant(TM_sThres)),
+    gammaEqActive_(realm.solutionOptions_->gammaEqActive_),
+    apgCorrActive_(realm.solutionOptions_->apgCorrActive_)
 {
 }
 
@@ -59,13 +70,19 @@ TurbViscSSTAlg::execute()
   const auto tke = fieldMgr.get_field<double>(tke_);
   const auto sdr = fieldMgr.get_field<double>(sdr_);
   const auto minD = fieldMgr.get_field<double>(minDistance_);
+  const auto dwalldistdx = fieldMgr.get_field<double>(dwalldistdx_);
+  const auto dnDotVdx = fieldMgr.get_field<double>(dnDotVdx_);
   const auto dudx = fieldMgr.get_field<double>(dudx_);
+  const auto velocity = fieldMgr.get_field<double>(velocity_);
+  const auto gamma = fieldMgr.get_field<double>(gamma_);
+  const auto dpdx = fieldMgr.get_field<double>(dpdx_);
   auto tvisc = fieldMgr.get_field<double>(tvisc_);
 
   tvisc.sync_to_device();
 
   const DblType aOne = aOne_;
   const DblType betaStar = betaStar_;
+  const DblType sThres = sThres_;
   const int nDim = meta.spatial_dimension();
 
   nalu_ngp::run_entity_algorithm(
@@ -91,9 +108,78 @@ TurbViscSSTAlg::execute()
       const DblType fArgTwo = stk::math::max(2.0 * trbDiss, lamDiss);
       const DblType fTwo = stk::math::tanh(fArgTwo * fArgTwo);
 
-      tvisc.get(meshIdx, 0) =
-        aOne * density.get(meshIdx, 0) * tke.get(meshIdx, 0) /
-        stk::math::max(aOne * sdr.get(meshIdx, 0), sijMag * fTwo);
+
+      if (apgCorrActive_) { // Use APG sensor 
+        DblType dvnn = 0.0;
+        DblType lamda0L = 0.0;
+
+        for (int i = 0; i < nDim; ++i) {
+          dvnn += dwalldistdx.get(meshIdx, i) * dnDotVdx.get(meshIdx, i);
+        } 
+
+        // This is the pressure gradient sensor, suggested by Menter 2015, Griffin CTRSP
+        lamda0L = -7.57e-3 * dvnn * minD.get(meshIdx, 0) * minD.get(meshIdx, 0) * density.get(meshIdx, 0) / visc.get(meshIdx, 0) + 0.0128;
+        lamda0L = stk::math::min(stk::math::max(lamda0L, -1.0), 1.0);
+
+        // Note that dwalldistdx is the unit normal vector
+        // Compute wall normal velocity magnitude: nDotV
+        DblType nDotV = 0.0;
+        for (int i = 0; i < nDim; ++i) {
+          nDotV += dwalldistdx.get(meshIdx,i)*velocity.get(meshIdx,i);
+        }
+
+        // compute the wall-parallel velocity
+        double u_par_vec[3];
+        for (int i = 0; i < nDim; ++i) {
+          u_par_vec[i] = velocity.get(meshIdx, i) - nDotV*dwalldistdx.get(meshIdx, i);
+        }
+
+        // compute magnitude of wall-parallel velocity: u_par_mag = mag(u_par_vec)
+        DblType u_par_mag = 0.0;
+        for (int i = 0; i < nDim; ++i) {
+          u_par_mag += u_par_vec[i] * u_par_vec[i];
+        }
+        u_par_mag = stk::math::sqrt(u_par_mag);
+
+        // Calcualte Re_theta: use Menter et al. 2016 approx theta=d_w at the center of the boundary layer
+        const DblType Re = u_par_mag*minD.get(meshIdx, 0)*density.get(meshIdx,0)/visc.get(meshIdx, 0);
+
+        const DblType Gamma = sThres;
+
+        // Turbulent critical Lambda_theta (Buri 1931)
+         DblType lamda0L_thres = Gamma*pow(Re,0.75); 
+
+        // if using transiton model, use gamma to blend laminar and turbulent critical Lambda_theta
+        if (gammaEqActive_){ 
+          const DblType lamda0L_thres_lam = -0.0681;
+          lamda0L_thres = (1-gamma.get(meshIdx, 0))*lamda0L_thres_lam + gamma.get(meshIdx, 0)*lamda0L_thres;
+        }
+
+        // Calculate eddy viscosity using (2.4) and (2.5) in Griffin et al CTRSP
+         if (0.31 * sdr.get(meshIdx, 0) > sijMag * fTwo){ // non-APG model
+                tvisc.get(meshIdx, 0) =
+                density.get(meshIdx, 0) * tke.get(meshIdx, 0) /
+                (sdr.get(meshIdx, 0));
+        } else if (lamda0L<lamda0L_thres) { //Separation criterion satisfied (this is functioning as the APG sensor)
+                tvisc.get(meshIdx, 0) =
+                aOne * density.get(meshIdx, 0) * tke.get(meshIdx, 0) /
+                (sijMag * fTwo);
+        } else { // pseudo-APG model, used in corner cases
+                tvisc.get(meshIdx, 0) =
+                0.31 * density.get(meshIdx, 0) * tke.get(meshIdx, 0) /
+                (sijMag * fTwo);
+        }
+        
+        // EVENTUALLY THE NU_T ABOVE WILL BE CALLED "T_VISC_RANS".
+        // WE WILL THEN CALCULATE EDDY VISCOSITY  WITH THE REGULAR K-OMEGA SST FOMRULATION AS WELL, CALLED "T_VISC_LES"
+        // THEN, WE WILL BLEND T_VISC_LES AND T_VISC_LES WITH THE \TILDE{F_D} IDDES BLENDING FUNCTION TO ENSURE THE CORRECTION IS ONLY APPLIED TO RANS MODE
+
+      } else {  // use regular K-Omega SST nu_t formulation if APG corr is off. Hard-code a0ne to be 0.31 in case it is changed by accident? maybe not necesary
+        tvisc.get(meshIdx, 0) =
+          0.31 * density.get(meshIdx, 0) * tke.get(meshIdx, 0) /
+          stk::math::max(0.31 * sdr.get(meshIdx, 0), sijMag * fTwo);
+      }
+
     });
   tvisc.modify_on_device();
 }
