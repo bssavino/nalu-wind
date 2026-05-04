@@ -76,6 +76,10 @@ ShearStressTransportEquationSystem::ShearStressTransportEquationSystem(
     maxLengthScale_(NULL),
     isInit_(true),
     sstMaxLengthScaleAlgDriver_(NULL),
+    tViscBranch_(NULL),
+    fTwoField_(NULL),
+    iddesMode_(NULL),
+    lamda0L_(NULL),
     resetAMSAverages_(realm_.solutionOptions_->resetAMSAverages_)
 {
   // push back EQ to manager
@@ -150,6 +154,14 @@ ShearStressTransportEquationSystem::register_nodal_fields(
       stk::topology::NODE_RANK, "gamma_transition", numStates));
     stk::mesh::put_field_on_mesh(*gamma_, selector, nullptr);
   //}
+   
+  tViscBranch_ = &(meta_data.declare_field<double>(
+    stk::topology::NODE_RANK, "turb_visc_branch"));
+  stk::mesh::put_field_on_mesh(*tViscBranch_, selector, nullptr);
+
+  fTwoField_ = &(meta_data.declare_field<double>(
+    stk::topology::NODE_RANK, "f_two_blending"));
+  stk::mesh::put_field_on_mesh(*fTwoField_, selector, nullptr);
 
   // SST parameters that everyone needs
   minDistanceToWall_ = &(meta_data.declare_field<double>(
@@ -166,7 +178,15 @@ ShearStressTransportEquationSystem::register_nodal_fields(
     maxLengthScale_ = &(meta_data.declare_field<double>(
       stk::topology::NODE_RANK, "sst_max_length_scale"));
     stk::mesh::put_field_on_mesh(*maxLengthScale_, selector, nullptr);
+
+    iddesMode_ =  &(meta_data.declare_field<double>(
+      stk::topology::NODE_RANK, "iddes_mode"));
+    stk::mesh::put_field_on_mesh(*iddesMode_, selector, nullptr);
   }
+
+  lamda0L_ =  &(meta_data.declare_field<double>(
+      stk::topology::NODE_RANK, "lamda0L"));
+    stk::mesh::put_field_on_mesh(*lamda0L_, selector, nullptr);
 
   // add to restart field
   realm_.augment_restart_variable_list("minimum_distance_to_wall");

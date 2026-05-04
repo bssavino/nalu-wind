@@ -139,6 +139,7 @@ TKESSTIDDESNodeKernel::execute(
   const DblType lIDDES =
     stk::math::max(1.0e-16, ransInd * lSST + (1.0 - fdHat) * lLES);
 
+
   DblType Dk = density * tke * sqrtTke / lIDDES;
 
   // Clip production term
@@ -148,8 +149,10 @@ TKESSTIDDESNodeKernel::execute(
   const DblType sqrtTkeAmb = stk::math::sqrt(tkeAmb_);
   const DblType lSSTAmb =
     sqrtTkeAmb / betaStar_ / stk::math::max(1.0e-16, sdrAmb_);
+  
   const DblType lIDDESAmb =
-    stk::math::max(1.0e-16, ransInd * lSSTAmb + (1.0 - fdHat) * lLES);
+     stk::math::max(1.0e-16, ransInd * lSSTAmb + (1.0 - fdHat) * lLES);
+
   const DblType Dkamb = density * tkeAmb_ * sqrtTkeAmb / lIDDESAmb;
 
   rhs(0) += (Pk - Dk + Dkamb) * dVol;

@@ -81,7 +81,11 @@ public:
   ScalarFieldType* minDistanceToWall_;
   ScalarFieldType* fOneBlending_;
   ScalarFieldType* maxLengthScale_;
-
+  ScalarFieldType* tViscBranch_;
+  ScalarFieldType* fTwoField_;
+  ScalarFieldType* iddesMode_;
+  ScalarFieldType* lamda0L_;
+  
   bool isInit_;
   AlgorithmDriver* sstMaxLengthScaleAlgDriver_;
 
