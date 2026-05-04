@@ -16,6 +16,7 @@
 #include "utils/StkHelpers.h"
 #include "stk_mesh/base/MetaData.hpp"
 #include "stk_mesh/base/NgpMesh.hpp"
+#include <Kokkos_Core.hpp>
 
 namespace sierra {
 namespace nalu {
@@ -47,7 +48,10 @@ TurbViscSSTAlg::TurbViscSSTAlg(
     betaStar_(realm.get_turb_model_constant(TM_betaStar)),
     sThres_(realm.get_turb_model_constant(TM_sThres)),
     gammaEqActive_(realm.solutionOptions_->gammaEqActive_),
-    apgCorrActive_(realm.solutionOptions_->apgCorrActive_)
+    apgCorrActive_(realm.solutionOptions_->apgCorrActive_),
+    tViscBranch_(get_field_ordinal(realm.meta_data(), "turb_visc_branch")),
+    fTwoField_(get_field_ordinal(realm.meta_data(), "f_two_blending")),
+    lamda0L_(get_field_ordinal(realm.meta_data(), "lamda0L"))
 {
 }
 
@@ -77,8 +81,14 @@ TurbViscSSTAlg::execute()
   const auto gamma = fieldMgr.get_field<double>(gamma_);
   const auto dpdx = fieldMgr.get_field<double>(dpdx_);
   auto tvisc = fieldMgr.get_field<double>(tvisc_);
+  auto tViscBranch_field = fieldMgr.get_field<double>(tViscBranch_);
+  auto fTwo_output = fieldMgr.get_field<double>(fTwoField_);
+  auto lamda0L_field = fieldMgr.get_field<double>(lamda0L_); 
 
   tvisc.sync_to_device();
+  tViscBranch_field.sync_to_device();
+  fTwo_output.sync_to_device();
+  lamda0L_field.sync_to_device();
 
   const DblType aOne = aOne_;
   const DblType betaStar = betaStar_;
@@ -107,6 +117,7 @@ TurbViscSSTAlg::execute()
                               minDSq;
       const DblType fArgTwo = stk::math::max(2.0 * trbDiss, lamDiss);
       const DblType fTwo = stk::math::tanh(fArgTwo * fArgTwo);
+      fTwo_output.get(meshIdx, 0) = fTwo;
 
 
       if (apgCorrActive_) { // Use APG sensor 
@@ -120,6 +131,7 @@ TurbViscSSTAlg::execute()
         // This is the pressure gradient sensor, suggested by Menter 2015, Griffin CTRSP
         lamda0L = -7.57e-3 * dvnn * minD.get(meshIdx, 0) * minD.get(meshIdx, 0) * density.get(meshIdx, 0) / visc.get(meshIdx, 0) + 0.0128;
         lamda0L = stk::math::min(stk::math::max(lamda0L, -1.0), 1.0);
+        lamda0L_field.get(meshIdx, 0) = lamda0L;
 
         // Note that dwalldistdx is the unit normal vector
         // Compute wall normal velocity magnitude: nDotV
@@ -150,7 +162,8 @@ TurbViscSSTAlg::execute()
          DblType lamda0L_thres = Gamma*pow(Re,0.75); 
 
         // if using transiton model, use gamma to blend laminar and turbulent critical Lambda_theta
-        if (gammaEqActive_){ 
+        if (!realm_.solutionOptions_->fullTurb_){ 
+          Kokkos::printf("Using laminar threshold!");
           const DblType lamda0L_thres_lam = -0.0681;
           lamda0L_thres = (1-gamma.get(meshIdx, 0))*lamda0L_thres_lam + gamma.get(meshIdx, 0)*lamda0L_thres;
         }
@@ -160,14 +173,18 @@ TurbViscSSTAlg::execute()
                 tvisc.get(meshIdx, 0) =
                 density.get(meshIdx, 0) * tke.get(meshIdx, 0) /
                 (sdr.get(meshIdx, 0));
+                tViscBranch_field.get(meshIdx, 0) = 1.0;
         } else if (lamda0L<lamda0L_thres) { //Separation criterion satisfied (this is functioning as the APG sensor)
                 tvisc.get(meshIdx, 0) =
                 aOne * density.get(meshIdx, 0) * tke.get(meshIdx, 0) /
                 (sijMag * fTwo);
+                tViscBranch_field.get(meshIdx, 0) = 2.0;
+		// Kokkos::printf("%.4f\n",aOne);
         } else { // pseudo-APG model, used in corner cases
                 tvisc.get(meshIdx, 0) =
                 0.31 * density.get(meshIdx, 0) * tke.get(meshIdx, 0) /
                 (sijMag * fTwo);
+                tViscBranch_field.get(meshIdx, 0) = 3.0;
         }
         
         // EVENTUALLY THE NU_T ABOVE WILL BE CALLED "T_VISC_RANS".
@@ -176,12 +193,15 @@ TurbViscSSTAlg::execute()
 
       } else {  // use regular K-Omega SST nu_t formulation if APG corr is off. Hard-code a0ne to be 0.31 in case it is changed by accident? maybe not necesary
         tvisc.get(meshIdx, 0) =
-          0.31 * density.get(meshIdx, 0) * tke.get(meshIdx, 0) /
-          stk::math::max(0.31 * sdr.get(meshIdx, 0), sijMag * fTwo);
+          aOne * density.get(meshIdx, 0) * tke.get(meshIdx, 0) /
+          stk::math::max(aOne * sdr.get(meshIdx, 0), sijMag * fTwo);
       }
 
     });
   tvisc.modify_on_device();
+  tViscBranch_field.modify_on_device();
+  fTwo_output.modify_on_device();
+  lamda0L_field.modify_on_device();
 }
 
 } // namespace nalu

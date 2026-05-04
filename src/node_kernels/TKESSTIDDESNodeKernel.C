@@ -29,6 +29,9 @@ TKESSTIDDESNodeKernel::TKESSTIDDESNodeKernel(const stk::mesh::MetaData& meta)
     maxLenScaleID_(get_field_ordinal(meta, "sst_max_length_scale")),
     fOneBlendID_(get_field_ordinal(meta, "sst_f_one_blending")),
     ransIndicatorID_(get_field_ordinal(meta, "iddes_rans_indicator")),
+    dwalldistdxID_(get_field_ordinal(meta, "dwalldistdx")),
+    dnDotVdxID_(get_field_ordinal(meta, "dnDotVdx")),
+    velocityID_(get_field_ordinal(meta, "velocity")),
     nDim_(meta.spatial_dimension())
 {
 }
@@ -50,6 +53,11 @@ TKESSTIDDESNodeKernel::setup(Realm& realm)
   fOneBlend_ = fieldMgr.get_field<double>(fOneBlendID_);
   ransIndicator_ = fieldMgr.get_field<double>(ransIndicatorID_);
 
+  // For lamda0L calculation
+  dwalldistdx_ = fieldMgr.get_field<double>(dwalldistdxID_);
+  dnDotVdx_ = fieldMgr.get_field<double>(dnDotVdxID_);
+  velocity_ = fieldMgr.get_field<double>(velocityID_);
+
   // Update turbulence model constants
   betaStar_ = realm.get_turb_model_constant(TM_betaStar);
   tkeProdLimitRatio_ = realm.get_turb_model_constant(TM_tkeProdLimitRatio);
@@ -65,6 +73,8 @@ TKESSTIDDESNodeKernel::setup(Realm& realm)
   iddes_Ct_ = realm.get_turb_model_constant(TM_iddes_Ct);
   tkeAmb_ = realm.get_turb_model_constant(TM_tkeAmb);
   sdrAmb_ = realm.get_turb_model_constant(TM_sdrAmb);
+
+  sThres_ = realm.get_turb_model_constant(TM_sThres);
 }
 
 KOKKOS_FUNCTION
@@ -131,6 +141,42 @@ TKESSTIDDESNodeKernel::execute(
   const DblType lSST = sqrtTke / betaStar_ / sdr;
   const DblType lLES = cDES * delta;
 
+  // ======== APG SENSOR CALCULATION =========
+  DblType dvnn = 0.0;
+  for (int i = 0; i < nDim_; ++i) {
+      dvnn += dwalldistdx_.get(node, i) * dnDotVdx_.get(node, i);
+  }
+  DblType lamda0L = 0.0;
+  lamda0L = -7.57e-3 * dvnn * dw * dw * density / visc + 0.0128;
+  lamda0L = stk::math::min(stk::math::max(lamda0L, -1.0), 1.0);
+
+  // Compute wall-normal velocity magnitude: nDotV
+  DblType nDotV = 0.0;
+  for (int i = 0; i < nDim_; ++i) {
+    nDotV += dwalldistdx_.get(node,i)*velocity_.get(node,i);
+  }
+  // Compute wall-parallel velocity
+  double u_par_vec[3];
+  for (int i = 0; i < nDim_; ++i) {
+    u_par_vec[i] = velocity_.get(node, i) - nDotV*dwalldistdx_.get(node, i);
+  }
+  // Compute magnitude of wall-parallel velocity: u_par_mag = mag(u_par_vec)
+  DblType u_par_mag = 0.0;
+  for (int i = 0; i < nDim_; ++i) {
+    u_par_mag += u_par_vec[i] * u_par_vec[i];
+  }
+  u_par_mag = stk::math::sqrt(u_par_mag);
+  // Compute Re_theta wiht menter approximation theta=d_w at the center of the boundary layer
+  const DblType Re = u_par_mag * dw * density / visc;
+  const DblType Gamma = sThres_;
+  const DblType lamda0L_turb = Gamma * stk::math::pow(Re, 0.75);
+  const DblType lamda0L_thres = lamda0L_turb;
+
+  // set fe=0 if apg sensor is exceeded
+  if (lamda0L < lamda0L_thres) {
+    fe = 0.0;
+  }
+
   // Find minimum length scale, limit minimum value to 1.0e-16 to prevent
   // division by zero later on
   const DblType ransInd = fdHat * (1.0 + fe);
@@ -139,17 +185,22 @@ TKESSTIDDESNodeKernel::execute(
   const DblType lIDDES =
     stk::math::max(1.0e-16, ransInd * lSST + (1.0 - fdHat) * lLES);
 
+
   DblType Dk = density * tke * sqrtTke / lIDDES;
 
   // Clip production term
-  Pk = stk::math::min(tkeProdLimitRatio_ * Dk, Pk);
+  //Pk = stk::math::min(tkeProdLimitRatio_ * Dk, Pk);
+  // in gritskevitch's paper, Pk is clipped using the SST dissipation rate, not the blended one
+  Pk = stk::math::min(tkeProdLimitRatio_ * betaStar_ * density * tke * sdr, Pk);
 
   // SUST source term
   const DblType sqrtTkeAmb = stk::math::sqrt(tkeAmb_);
   const DblType lSSTAmb =
     sqrtTkeAmb / betaStar_ / stk::math::max(1.0e-16, sdrAmb_);
+  
   const DblType lIDDESAmb =
-    stk::math::max(1.0e-16, ransInd * lSSTAmb + (1.0 - fdHat) * lLES);
+     stk::math::max(1.0e-16, ransInd * lSSTAmb + (1.0 - fdHat) * lLES);
+
   const DblType Dkamb = density * tkeAmb_ * sqrtTkeAmb / lIDDESAmb;
 
   rhs(0) += (Pk - Dk + Dkamb) * dVol;

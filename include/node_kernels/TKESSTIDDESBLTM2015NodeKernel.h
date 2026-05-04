@@ -51,6 +51,7 @@ private:
   stk::mesh::NgpField<double> fOneBlend_;
   stk::mesh::NgpField<double> ransIndicator_;
   stk::mesh::NgpField<double> gamint_;
+  stk::mesh::NgpField<double> iddesMode_;
 
   unsigned tkeID_{stk::mesh::InvalidOrdinal};
   unsigned sdrID_{stk::mesh::InvalidOrdinal};
@@ -64,6 +65,7 @@ private:
   unsigned fOneBlendID_{stk::mesh::InvalidOrdinal};
   unsigned ransIndicatorID_{stk::mesh::InvalidOrdinal};
   unsigned gamintID_{stk::mesh::InvalidOrdinal};
+  unsigned iddesModeID_{stk::mesh::InvalidOrdinal};
 
   NodeKernelTraits::DblType betaStar_;
   NodeKernelTraits::DblType tkeProdLimitRatio_;

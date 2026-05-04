@@ -109,7 +109,9 @@ SDRSSTDESNodeKernel::execute(
     density * stk::math::sqrt(tke) * tke / stk::math::max(eddyLengthDES, small);
 
   // Clip production term
-  Pk = stk::math::min(tkeProdLimitRatio_ * Dk, Pk);
+  //Pk = stk::math::min(tkeProdLimitRatio_ * Dk, Pk);
+  // in gritskevitch's paper (EQ. 3 appendix a), Pk is clipped using the SST dissipation rate, not the blended one
+  Pk = stk::math::min(tkeProdLimitRatio_ * betaStar_ * density * tke * sdr, Pk);
 
   // Production term with appropriate clipping of tvisc
   const DblType Pw = gamma * density * Pk / stk::math::max(tvisc, small);

@@ -306,10 +306,14 @@ TurbKineticEnergyEquationSystem::register_interior_algorithm(
           nodeAlg.add_kernel<TKEKsgsNodeKernel>(realm_.meta_data());
           break;
         case TurbulenceModel::SST:
-          if (!realm_.solutionOptions_->gammaEqActive_) {
+          if (realm_.solutionOptions_->fullTurb_) {
             nodeAlg.add_kernel<TKESSTNodeKernel>(realm_.meta_data());
-          } else {
+            NaluEnv::self().naluOutputP0()<< "Using fully-turbulent SST TKE " << std::endl;
+          } else if (!realm_.solutionOptions_->fullTurb_) {
             nodeAlg.add_kernel<TKESSTBLTM2015NodeKernel>(realm_.meta_data());
+            NaluEnv::self().naluOutputP0()<< "Using transitional SST TKE " << std::endl;
+          } else {
+            NaluEnv::self().naluOutputP0()<< "Specify fully turbulent in yaml " << std::endl;
           }
           break;
         case TurbulenceModel::SSTLR:
@@ -324,11 +328,14 @@ TurbKineticEnergyEquationSystem::register_interior_algorithm(
             realm_.solutionOptions_->get_coordinates_name());
           break;
         case TurbulenceModel::SST_IDDES:
-          if (!realm_.solutionOptions_->gammaEqActive_) {
+          if (realm_.solutionOptions_->fullTurb_) {
             nodeAlg.add_kernel<TKESSTIDDESNodeKernel>(realm_.meta_data());
+            NaluEnv::self().naluOutputP0()<< "Using fully-turbulent IDDES TKE " << std::endl;
+          } else if (!realm_.solutionOptions_->fullTurb_){
+            nodeAlg.add_kernel<TKESSTIDDESBLTM2015NodeKernel>(realm_.meta_data());
+            NaluEnv::self().naluOutputP0()<< "Using transitional IDDES TKE " << std::endl;
           } else {
-            nodeAlg.add_kernel<TKESSTIDDESBLTM2015NodeKernel>(
-              realm_.meta_data());
+             NaluEnv::self().naluOutputP0()<< "Specify Fully turb in yaml" << std::endl;
           }
           break;
         case TurbulenceModel::KE:

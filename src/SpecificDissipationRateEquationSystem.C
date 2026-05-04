@@ -271,19 +271,40 @@ SpecificDissipationRateEquationSystem::register_interior_algorithm(
       [&](AssembleNGPNodeSolverAlgorithm& nodeAlg) {
         if (!elementMassAlg)
           nodeAlg.add_kernel<ScalarMassBDFNodeKernel>(realm_.bulk_data(), sdr_);
-        if (realm_.solutionOptions_->gammaEqActive_) {
-          if (
-            TurbulenceModel::SST == realm_.solutionOptions_->turbulenceModel_) {
-            nodeAlg.add_kernel<SDRSSTBLTM2015NodeKernel>(realm_.meta_data());
-          } else if ((TurbulenceModel::SST_IDDES ==
-                      realm_.solutionOptions_->turbulenceModel_)) {
-            nodeAlg.add_kernel<SDRSSTDESNodeKernel>(realm_.meta_data());
-          } else {
-            throw std::runtime_error(
-              "Invalid turbulene model: Currently the transition model only "
-              "works with SST " +
-              TurbulenceModelNames[static_cast<int>(
+
+        if (realm_.solutionOptions_->gammaEqActive_) { // For bens fully-turbulent version, this will always be true becuase i need dvdn, etc
+          
+          
+          if (realm_.solutionOptions_->fullTurb_){ // FULL TURBULENT
+            if (TurbulenceModel::SST == realm_.solutionOptions_ -> turbulenceModel_){ // SST model
+              nodeAlg.add_kernel<SDRSSTNodeKernel>(realm_.meta_data());
+              NaluEnv::self().naluOutputP0()<< "Using fully-turbulent SST SDR " << std::endl;
+            } else if (TurbulenceModel::SST_IDDES == realm_.solutionOptions_ -> turbulenceModel_) { //IDDES model
+              nodeAlg.add_kernel<SDRSSTDESNodeKernel>(realm_.meta_data());
+              NaluEnv::self().naluOutputP0()<< "Using fully-turbulent IDDES SDR " << std::endl;
+            } else {
+              throw std::runtime_error(
+                "Invalid turbulene model: Currently the transition model only "
+                "works with SST " +
+                TurbulenceModelNames[static_cast<int>(
                 realm_.solutionOptions_->turbulenceModel_)]);
+            }
+              
+          } else { // TRANSITIONAL 
+            if (TurbulenceModel::SST == realm_.solutionOptions_->turbulenceModel_) { // SSTg MODEL
+              nodeAlg.add_kernel<SDRSSTBLTM2015NodeKernel>(realm_.meta_data());
+              NaluEnv::self().naluOutputP0()<< "Using transitional SST SDR" << std::endl;
+            } else if ((TurbulenceModel::SST_IDDES ==
+                        realm_.solutionOptions_->turbulenceModel_)) { // IDDESg MODEL
+              nodeAlg.add_kernel<SDRSSTDESNodeKernel>(realm_.meta_data());
+              NaluEnv::self().naluOutputP0()<< "Using transitional IDDES SDR " << std::endl;
+            } else {
+              throw std::runtime_error(
+                "Invalid turbulene model: Currently the transition model only "
+                "works with SST " +
+                TurbulenceModelNames[static_cast<int>(
+                realm_.solutionOptions_->turbulenceModel_)]);
+            }
           }
         } else {
           if (

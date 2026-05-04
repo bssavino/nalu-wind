@@ -169,6 +169,8 @@ public:
   bool gammaEqActive_;
   bool apg_correction_;
   bool apgCorrActive_;
+  bool fully_turbulent_;
+  bool fullTurb_;
   bool lengthScaleLimiter_;
   double referenceVelocity_;
   double roughnessHeight_;

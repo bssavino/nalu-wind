@@ -49,6 +49,9 @@ private:
   stk::mesh::NgpField<double> maxLenScale_;
   stk::mesh::NgpField<double> fOneBlend_;
   stk::mesh::NgpField<double> ransIndicator_;
+  stk::mesh::NgpField<double> dwalldistdx_;
+  stk::mesh::NgpField<double> dnDotVdx_;
+  stk::mesh::NgpField<double> velocity_;
 
   unsigned tkeID_{stk::mesh::InvalidOrdinal};
   unsigned sdrID_{stk::mesh::InvalidOrdinal};
@@ -61,6 +64,9 @@ private:
   unsigned maxLenScaleID_{stk::mesh::InvalidOrdinal};
   unsigned fOneBlendID_{stk::mesh::InvalidOrdinal};
   unsigned ransIndicatorID_{stk::mesh::InvalidOrdinal};
+  unsigned dwalldistdxID_{stk::mesh::InvalidOrdinal};
+  unsigned dnDotVdxID_{stk::mesh::InvalidOrdinal};
+  unsigned velocityID_{stk::mesh::InvalidOrdinal};
 
   NodeKernelTraits::DblType betaStar_;
   NodeKernelTraits::DblType tkeProdLimitRatio_;
@@ -74,6 +80,7 @@ private:
   NodeKernelTraits::DblType iddes_Ct_;
   NodeKernelTraits::DblType tkeAmb_;
   NodeKernelTraits::DblType sdrAmb_;
+  NodeKernelTraits::DblType sThres_;
 
   const int nDim_;
 };
